@@ -1,0 +1,141 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+Description: PrivateLink Consumer Environment
+
+Parameters:
+
+  PJPrefix:
+    Type: String
+    Default: PrivateLink-HandsOn
+
+Resources:
+
+  VPC:
+    Type: AWS::EC2::VPC
+
+    Properties:
+      CidrBlock: 192.168.0.0/16
+
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+
+  AttachGateway:
+    Type: AWS::EC2::VPCGatewayAttachment
+
+    Properties:
+      VpcId: !Ref VPC
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+
+    Properties:
+      VpcId: !Ref VPC
+
+      CidrBlock: 192.168.1.0/24
+
+      AvailabilityZone: !Select [0, !GetAZs '']
+
+      MapPublicIpOnLaunch: true
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+
+    Properties:
+      VpcId: !Ref VPC
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+
+    DependsOn: AttachGateway
+
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref PublicSubnet
+
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+
+    Properties:
+      GroupDescription: Endpoint SG
+
+      VpcId: !Ref VPC
+
+      SecurityGroupIngress:
+
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+
+  TestInstanceSG:
+    Type: AWS::EC2::SecurityGroup
+
+    Properties:
+      GroupDescription: Test Instance SG
+
+      VpcId: !Ref VPC
+
+      SecurityGroupIngress:
+
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+
+  TestInstance:
+    Type: AWS::EC2::Instance
+
+    Properties:
+      InstanceType: t3.micro
+
+      ImageId: !Sub "{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}"
+
+      SubnetId: !Ref PublicSubnet
+
+      SecurityGroupIds:
+        - !Ref TestInstanceSG
+
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          dnf update -y
+          dnf install -y curl
+
+  VpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+
+    Properties:
+      VpcId: !Ref VPC
+
+      ServiceName:
+        Fn::ImportValue: !Sub "${PJPrefix}-VPCEndpointService"
+
+      VpcEndpointType: Interface
+
+      PrivateDnsEnabled: false
+
+      SubnetIds:
+        - !Ref PublicSubnet
+
+      SecurityGroupIds:
+        - !Ref EndpointSecurityGroup
+
+Outputs:
+
+  EndpointDNS:
+    Value: !Select [0, !GetAtt VpcEndpoint.DnsEntries]
+
+  TestInstancePublicIP:
+    Value: !GetAtt TestInstance.PublicIp
